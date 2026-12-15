@@ -9,6 +9,7 @@ import { createBookingSchema } from "../validators/bookingValidator.js";
 import { createBookingFromPaidCheckout } from "./bookingController.js";
 import { reconcileBookingLedger } from "../services/financialLedgerService.js";
 import { isCapturedRazorpayPayment, verifyRazorpayWebhookSignature } from "../utils/razorpayWebhookSecurity.js";
+import { getCodCollectionState } from "../services/codCollectionState.js";
 
 const SETTINGS_KEY = "default";
 async function settingsDoc() { return (await OperationalSetting.findOne({ key: SETTINGS_KEY })) || await OperationalSetting.create({ key: SETTINGS_KEY, codMaxDistanceKm: Number(process.env.COD_MAX_DISTANCE_KM || 25) }); }
@@ -481,10 +482,112 @@ export const verifyPayment = async (req, res) => {
 export const markCashCollected = async (req, res) => {
   try {
     const now = new Date();
+    const scope = {
+      _id: req.params.bookingId,
+      driver: req.user.userId,
+    };
+    const current = await Booking.findOne(scope);
+
+    if (!current) {
+      return res.status(404).json({ success: false, message: "Assigned booking not found." });
+    }
+    if (current.status !== "delivered" || current.paymentMethod !== "cash_on_delivery") {
+      return res.status(409).json({ success: false, message: "Only delivered cash-on-delivery bookings can be marked as collected." });
+    }
+
+    const currentState = getCodCollectionState(current, req.user.userId);
+
+    // Legacy recovery: earlier driver-confirmed COD records may contain the
+    // reporting driver and paid status, but no cashCollectedAt timestamp.
+    // Require that same assigned driver to explicitly reconfirm; never let an
+    // admin or a different driver manufacture the missing confirmation.
+    if (current.paymentStatus === "paid") {
+      if (currentState.needsDriverReconfirmation) {
+        const repaired = await Booking.findOneAndUpdate(
+          {
+            ...scope,
+            status: "delivered",
+            paymentMethod: "cash_on_delivery",
+            paymentStatus: "paid",
+            "payment.cashCollectedBy": req.user.userId,
+            "payment.cashCollectedAt": null,
+            "payment.cashCollectionVerifiedAt": null,
+          },
+          {
+            $set: {
+              "payment.cashCollectedAt": now,
+              "payment.paidAt": current.payment?.paidAt || now,
+            },
+          },
+          { new: true, runValidators: true }
+        );
+
+        if (!repaired) {
+          const latest = await Booking.findOne(scope);
+          if (latest?.payment?.cashCollectedAt) {
+            const financialLedger = await reconcileBookingLedger(latest, req.user.userId);
+            return res.json({
+              success: true,
+              alreadyRecorded: true,
+              message: "COD collection is already recorded with a timestamp.",
+              paymentStatus: "paid",
+              cashCollectedAt: latest.payment.cashCollectedAt,
+              financialLedger,
+            });
+          }
+          return res.status(409).json({ success: false, message: "This legacy COD report changed. Refresh completed deliveries and try again." });
+        }
+
+        try {
+          await DriverActivity.create({
+            driver: req.user.userId,
+            actor: req.user.userId,
+            action: "cod_cash_collection_reconfirmed",
+            message: `Driver reconfirmed legacy COD cash collection for ${repaired.bookingCode}`,
+            metadata: {
+              bookingId: repaired._id,
+              bookingCode: repaired.bookingCode,
+              amount: repaired.fare?.finalFare ?? repaired.fare?.estimatedFare,
+              cashCollectedAt: now,
+              legacyTimestampRepaired: true,
+            },
+          });
+        } catch (activityError) {
+          console.error("COD collection reconfirmation activity log failed:", activityError.message);
+        }
+
+        const financialLedger = await reconcileBookingLedger(repaired, req.user.userId);
+        return res.json({
+          success: true,
+          reconfirmedLegacyRecord: true,
+          message: "Cash collection reconfirmed. Admin can now verify this COD record.",
+          paymentStatus: "paid",
+          cashCollectedAt: repaired.payment?.cashCollectedAt || now,
+          financialLedger,
+        });
+      }
+
+      if (currentState.hasDriverReport && currentState.hasCollectionTimestamp && currentState.collectorId === String(req.user.userId)) {
+        const financialLedger = await reconcileBookingLedger(current, req.user.userId);
+        return res.json({
+          success: true,
+          alreadyRecorded: true,
+          message: "Your COD collection was already recorded.",
+          paymentStatus: "paid",
+          cashCollectedAt: current.payment?.cashCollectedAt,
+          financialLedger,
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        message: "This COD payment is already marked paid, but it is not a collection report from your account. Contact admin before changing it.",
+      });
+    }
+
     const booking = await Booking.findOneAndUpdate(
       {
-        _id: req.params.bookingId,
-        driver: req.user.userId,
+        ...scope,
         status: "delivered",
         paymentMethod: "cash_on_delivery",
         paymentStatus: { $ne: "paid" },
@@ -501,14 +604,10 @@ export const markCashCollected = async (req, res) => {
     );
 
     if (!booking) {
-      const current = await Booking.findOne({ _id: req.params.bookingId, driver: req.user.userId });
-      if (!current) return res.status(404).json({ success: false, message: "Assigned booking not found." });
-      if (current.status !== "delivered" || current.paymentMethod !== "cash_on_delivery") {
-        return res.status(409).json({ success: false, message: "Only delivered cash-on-delivery bookings can be marked as collected." });
-      }
-      if (current.paymentStatus === "paid" && String(current.payment?.cashCollectedBy || "") === String(req.user.userId)) {
-        const financialLedger = await reconcileBookingLedger(current, req.user.userId);
-        return res.json({ success: true, alreadyRecorded: true, message: "Your COD collection was already recorded.", paymentStatus: "paid", cashCollectedAt: current.payment?.cashCollectedAt || current.payment?.paidAt, financialLedger });
+      const latest = await Booking.findOne(scope);
+      const latestState = getCodCollectionState(latest, req.user.userId);
+      if (latestState.canAdminVerify || latestState.needsDriverReconfirmation) {
+        return res.status(409).json({ success: false, message: "COD collection state changed while recording. Refresh completed deliveries before retrying." });
       }
       return res.status(409).json({ success: false, message: "This COD payment has already been recorded by another authorized action. Contact admin before changing it." });
     }
@@ -553,8 +652,12 @@ export const adminSettleCash = async (req, res) => {
       paymentMethod: "cash_on_delivery",
     });
     if (!booking) return res.status(404).json({ success: false, message: "Delivered COD booking not found." });
-    if (booking.paymentStatus !== "paid" || !booking.payment?.cashCollectedBy || !booking.payment?.cashCollectedAt) {
-      return res.status(409).json({ success: false, message: "The driver has not confirmed cash collection yet. Admin cannot mark uncollected COD as received." });
+    const collectionState = getCodCollectionState(booking);
+    if (!collectionState.canAdminVerify && !collectionState.isVerified) {
+      const message = collectionState.hasDriverReport && !collectionState.hasCollectionTimestamp
+        ? "The driver report is missing its collection timestamp. Ask the assigned driver to reconfirm collection from Completed Deliveries."
+        : "The driver has not confirmed cash collection yet. Admin cannot mark uncollected COD as received.";
+      return res.status(409).json({ success: false, message });
     }
     if (booking.payment.cashCollectionVerifiedAt) {
       return res.json({ success: true, alreadyVerified: true, message: "Driver-reported COD collection was already verified." });
