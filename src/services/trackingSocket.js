@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import Booking from "../models/Booking.js";
 import User from "../models/User.js";
 import { verifyAccessToken } from "../utils/jwt.js";
+import { verifySocketTicket } from "../utils/socketTicket.js";
 import {
   canAccessBookingTracking,
   isBookingTrackable,
@@ -79,18 +80,18 @@ export function attachTrackingSocket(httpServer, env) {
 
   io.use(async (socket, next) => {
     try {
-      // The access token remains HTTP-only. The browser sends its cookie in
-      // the Socket.IO handshake; no JWT is exposed to frontend JavaScript.
-      const accessToken = readCookie(
-        socket.handshake.headers.cookie,
-        "accessToken"
-      );
-
-      if (!accessToken) {
-        return next(new Error("Authentication required"));
+      // New clients authenticate across origins using an independently signed
+      // socket-only ticket. Old clients may still use the existing cookie
+      // during the staged deployment; supplied invalid tickets never fall back.
+      const auth = socket.handshake.auth ?? {};
+      let decoded;
+      if (Object.hasOwn(auth, "ticket")) {
+        decoded = verifySocketTicket(auth.ticket, env.JWT_ACCESS_SECRET);
+      } else {
+        const accessToken = readCookie(socket.handshake.headers.cookie, "accessToken");
+        if (!accessToken) return next(new Error("Authentication required"));
+        decoded = verifyAccessToken(accessToken);
       }
-
-      const decoded = verifyAccessToken(accessToken);
       if (!decoded?.userId) {
         return next(new Error("Invalid access token"));
       }
@@ -110,7 +111,7 @@ export function attachTrackingSocket(httpServer, env) {
 
       // Socket connections outlive individual HTTP requests. End this socket
       // when its 15-minute access token expires; normal client reconnection
-      // will use the current cookie after the app refreshes its session.
+      // will obtain a fresh socket ticket (or cookie for older clients).
       if (Number.isFinite(decoded.exp)) {
         const expiresIn = Math.max(0, decoded.exp * 1000 - Date.now());
         socket.data.authExpiryTimer = setTimeout(() => {
