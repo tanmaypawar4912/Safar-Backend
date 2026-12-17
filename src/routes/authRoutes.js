@@ -18,6 +18,7 @@ import {
 } from "../controllers/accountSecurityController.js";
 
 import { protect } from "../middleware/authMiddleware.js";
+import { createSocketTicket } from "../controllers/socketTicketController.js";
 import { authorizeRoles } from "../middleware/roleMiddleware.js";
 import { receiveCustomerPhoto } from "../middleware/customerPhotoUpload.js";
 import { validateImageSignature } from "../middleware/validateImageSignature.js";
@@ -110,5 +111,6 @@ router.patch("/change-email", protect, changeEmail);
 router.patch("/change-password", protect, changePassword);
 
 router.get("/me", protect, getCurrentUser);
+router.post("/socket-ticket", protect, createSocketTicket);
 
 export default router;

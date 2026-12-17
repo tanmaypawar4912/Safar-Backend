@@ -23,6 +23,13 @@ import { createRequestOriginGuard } from "./middleware/requestOriginGuard.js";
 
 const app = express();
 
+// Authenticated API and session responses must never be shared by a CDN or
+// browser cache. This does not change request bodies or payment signatures.
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  return next();
+});
+
 const extraClientOrigins = (process.env.CLIENT_URLS || "")
   .split(",")
   .map((origin) => origin.trim())
