@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Booking from "../models/Booking.js";
 import Review from "../models/Review.js";
+import { getRecentReviewableBookings } from "../services/customerReviewReminder.js";
 
 function authUserId(req) {
   return req.user?._id ?? req.user?.id ?? req.user?.userId ?? null;
@@ -247,11 +248,27 @@ export async function getMyReviews(req, res, next) {
   }
 }
 
+export async function getMyReviewReminders(req, res, next) {
+  try {
+    const customerId = authUserId(req);
+    if (!customerId || !mongoose.isValidObjectId(customerId)) {
+      return sendError(res, 401, "Please sign in again.");
+    }
+    const reminders = await getRecentReviewableBookings(customerBookingFilter(customerId));
+    res.set("Cache-Control", "private, no-store");
+    return res.status(200).json({ success: true, reminders });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export async function getAdminReviews(req, res, next) {
   try {
+    // Admin reviews contain private customer data and must not be served from a stale cache.
+    res.set("Cache-Control", "private, no-store");
     const reviews = await Review.find({})
       .populate(reviewPopulate)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .limit(500)
       .lean();
 

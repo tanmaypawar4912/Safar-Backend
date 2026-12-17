@@ -335,6 +335,21 @@ const bookingSchema = new mongoose.Schema(
       cashCollectionVerifiedAt: { type: Date, default: null },
       cashCollectionVerifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
       cashCollectionVerificationNote: { type: String, default: "", maxlength: 500 },
+      // Historical attribution correction; preserves the original record and
+      // both actors. The request itself never confirms cash or changes the ledger.
+      cashCollectionCorrection: {
+        type: new mongoose.Schema({
+          requestedAt: { type: Date, required: true },
+          requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+          assignedDriver: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+          previousCollector: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+          previousPaidAt: { type: Date, default: null },
+          reason: { type: String, required: true, trim: true, maxlength: 500 },
+          reconfirmedAt: { type: Date, default: null },
+          reconfirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        }, { _id: false }),
+        default: undefined,
+      },
     },
 
     // A booking created from an upfront online checkout is unique per checkout intent.

@@ -18,6 +18,10 @@ import {
 } from "../controllers/accountSecurityController.js";
 
 import { protect } from "../middleware/authMiddleware.js";
+import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import { receiveCustomerPhoto } from "../middleware/customerPhotoUpload.js";
+import { validateImageSignature } from "../middleware/validateImageSignature.js";
+import { uploadCustomerPhoto, removeCustomerPhoto } from "../controllers/customerProfilePhotoController.js";
 import { validate } from "../middleware/validateMiddleware.js";
 
 import {
@@ -88,6 +92,19 @@ router.patch(
   validate(updateProfileSchema),
   updateProfile
 );
+
+// Limit expensive account-photo mutations separately from ordinary API reads.
+const photoLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { success: false, message: "Too many photo changes. Please try again later." },
+});
+
+router.post("/profile/photo", protect, authorizeRoles("customer"), photoLimiter,
+  receiveCustomerPhoto, validateImageSignature, uploadCustomerPhoto);
+router.delete("/profile/photo", protect, authorizeRoles("customer"), photoLimiter, removeCustomerPhoto);
 
 router.patch("/change-email", protect, changeEmail);
 router.patch("/change-password", protect, changePassword);
