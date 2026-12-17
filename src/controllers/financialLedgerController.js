@@ -245,9 +245,15 @@ export const getDriverFinancialLedgerSummary = async (req, res) => {
       ]),
     ]);
 
-    const accruedPaise = payableRows[0]?.accruedPaise || 0;
+    // The driver's lifetime earnings include both ledger allocations. Only
+    // online payable entries participate in customer-payment/payout eligibility.
+    const onlineAccruedPaise = payableRows[0]?.accruedPaise || 0;
+    const accruedPaise = onlineAccruedPaise + summary.driverEarningsRetainedCodPaise;
     const eligibleForSettlementPaise = payableRows[0]?.eligiblePaise || 0;
-    const awaitingCustomerPaymentPaise = accruedPaise - eligibleForSettlementPaise;
+    const awaitingCustomerPaymentPaise = onlineAccruedPaise - eligibleForSettlementPaise;
+    // Retain the legacy field for existing clients. It is a lifetime estimate,
+    // not a remaining payout balance. Actual pending payouts and COD offsets
+    // are reported by the separate driver settlement summary endpoint.
     const estimatedNetSettlementPaise =
       eligibleForSettlementPaise - summary.codCommissionReceivablePaise;
 

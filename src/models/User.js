@@ -42,6 +42,13 @@ const userSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Server-managed Cloudinary ID for customer photos uploaded by this API.
+    customerProfileImagePublicId: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
     isActive: {
       type: Boolean,
       default: true,

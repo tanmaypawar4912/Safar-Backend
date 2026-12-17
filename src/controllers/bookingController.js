@@ -443,7 +443,7 @@ export const getMyBookings = async (req, res) => {
         ? req.query.search.trim().slice(0, 120)
         : "";
 
-    if (status && !validStatuses.includes(status)) {
+    if (status && status !== "active" && !validStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
         message: "Invalid booking status filter",
@@ -452,7 +452,7 @@ export const getMyBookings = async (req, res) => {
 
     const filter = {
       customer: req.user.userId,
-      ...(status ? { status } : {}),
+      ...(status ? { status: status === "active" ? { $nin: ["delivered", "cancelled"] } : status } : {}),
     };
 
     if (search) {

@@ -3,6 +3,7 @@ import express from "express";
 import {
   createReview,
   getMyReviews,
+  getMyReviewReminders,
   getAdminReviews,
 } from "../controllers/reviewController.js";
 
@@ -34,6 +35,13 @@ router.get(
   protect,
   authorizeRoles("customer"),
   getMyReviews
+);
+
+router.get(
+  "/reminders",
+  protect,
+  authorizeRoles("customer"),
+  getMyReviewReminders
 );
 
 router.post(

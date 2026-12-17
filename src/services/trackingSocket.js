@@ -9,6 +9,8 @@ import {
 import { registerTrackingSocketServer } from "./trackingRealtime.js";
 import { registerDispatchSocketServer } from "./dispatchRealtime.js";
 
+import { registerCustomerReviewSocketServer } from "./customerReviewReminder.js";
+
 const MAX_TRACKING_ROOMS_PER_SOCKET = 20;
 
 function readCookie(cookieHeader, cookieName) {
@@ -123,6 +125,7 @@ export function attachTrackingSocket(httpServer, env) {
   });
 
   registerDispatchSocketServer(io);
+  registerCustomerReviewSocketServer(io);
 
   io.on("connection", (socket) => {
     const joinedRooms = new Set();
@@ -132,6 +135,10 @@ export function attachTrackingSocket(httpServer, env) {
     // from a client-supplied driver ID.
     if (socket.data.user.role === "driver") {
       void socket.join(`driver:${socket.data.user.userId}`);
+    }
+
+    if (socket.data.user.role === "customer") {
+      void socket.join(`customer:${socket.data.user.userId}`);
     }
 
     socket.on("tracking:subscribe", async (payload = {}, callback) => {

@@ -1,5 +1,6 @@
 import Booking from "../models/Booking.js";
 import User from "../models/User.js";
+import { emitCustomerReviewReminder } from "./customerReviewReminder.js";
 import { isEmailServiceConfigured, sendTransactionalEmail } from "./emailService.js";
 
 function escapeHtml(value = "") {
@@ -138,20 +139,26 @@ export async function notifyBookingStatusToCustomer(bookingId, status, note = ""
   try {
     const booking = await bookingContext(bookingId);
     const customer = booking?.customer;
-    if (!booking || !customer?.email) return;
+    if (!booking) return;
+    const delivered = status === "delivered" && booking.status === "delivered";
+    if (delivered) emitCustomerReviewReminder(customer?._id);
+    if (!customer?.email) return;
+
+    const reviewUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "")}/customer/reviews?bookingId=${encodeURIComponent(String(booking._id))}`;
 
     const text = [
       `Your LogiGo booking ${booking.bookingCode} status has changed.`,
       `Current status: ${status.replaceAll("_", " ")}`,
       note,
+      delivered ? `Your delivery is complete! Please share your review: ${reviewUrl}` : "",
       `View your order: ${(process.env.CLIENT_URL || "http://localhost:5173")}/customer/orders`,
     ].filter(Boolean).join("\n");
 
     await sendSafely({
       to: customer.email,
-      subject: `LogiGo booking update · ${booking.bookingCode}`,
+      subject: delivered ? `Safar delivery completed · ${booking.bookingCode} · Share your review` : `LogiGo booking update · ${booking.bookingCode}`,
       text,
-      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#172033;max-width:640px;margin:auto;padding:24px"><h1>Booking status updated</h1><p>Your booking <b>${escapeHtml(booking.bookingCode)}</b> has a new status:</p><p style="font-size:18px;font-weight:800">${escapeHtml(status.replaceAll("_", " "))}</p>${note ? `<p>${escapeHtml(note)}</p>` : ""}<p>Open your LogiGo account to see the latest details.</p></div>`,
+      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#172033;max-width:640px;margin:auto;padding:24px"><h1>Booking status updated</h1><p>Your booking <b>${escapeHtml(booking.bookingCode)}</b> has a new status:</p><p style="font-size:18px;font-weight:800">${escapeHtml(status.replaceAll("_", " "))}</p>${note ? `<p>${escapeHtml(note)}</p>` : ""}${delivered ? `<p>Your delivery is complete! We would love to hear about your experience.</p><p><a href="${escapeHtml(reviewUrl)}" style="display:inline-block;background:#983e27;color:white;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:700">Write a review</a></p>` : "<p>Open your LogiGo account to see the latest details.</p>"}</div>`,
     });
   } catch (error) {
     console.error("Notify customer about booking status failed:", error.message);
