@@ -34,7 +34,7 @@ export function createRequestOriginGuard(allowedOrigins) {
       return res.status(403).json({
         success: false,
         code: "UNTRUSTED_REQUEST_ORIGIN",
-        message: "This state-changing request did not come from an approved LogiGo origin.",
+        message: "This state-changing request did not come from an approved Safar origin.",
       });
     }
 

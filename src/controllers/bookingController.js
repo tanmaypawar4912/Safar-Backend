@@ -1,3 +1,4 @@
+import { canResumePayment, customerSpending } from "../services/customerSpending.js";
 import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 
@@ -467,7 +468,7 @@ export const getMyBookings = async (req, res) => {
       ];
     }
 
-    const [bookings, total] = await Promise.all([
+    const [bookings, total, spending] = await Promise.all([
       Booking.find(filter)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
@@ -476,11 +477,17 @@ export const getMyBookings = async (req, res) => {
         .lean(),
 
       Booking.countDocuments(filter),
+      req.query.summary === "spending" ? customerSpending(
+        Booking.find({ customer: req.user.userId, status: "delivered" })
+          .select("status fare.finalFare fare.estimatedFare driver paymentStatus paymentMethod payment")
+          .lean().cursor()
+      ) : undefined,
     ]);
 
     return res.status(200).json({
       success: true,
       bookings,
+      ...(spending && { spending }),
       pagination: {
         page,
         limit,
@@ -1760,7 +1767,7 @@ export const getBookingById = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      booking,
+      booking: isCustomer ? { ...booking, canResumePayment: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) && canResumePayment(booking) } : booking,
     });
   } catch (error) {
     console.error("Get booking error:", error.message);

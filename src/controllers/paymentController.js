@@ -1,3 +1,4 @@
+import { canResumePayment } from "../services/customerSpending.js";
 import crypto from "node:crypto";
 import Booking from "../models/Booking.js";
 import BookingCheckout from "../models/BookingCheckout.js";
@@ -339,7 +340,7 @@ export const handleRazorpayWebhook = async (req, res) => {
     // Backward-compatible support for legacy delivered bookings that already
     // had a booking before the customer paid through the older payment flow.
     const legacyBooking = await Booking.findOne({ paymentMethod: "online", "payment.gatewayOrderId": payment.order_id });
-    if (!legacyBooking) return res.status(200).json({ success: true, received: true, ignored: true });
+    if (!legacyBooking || payment.amount_refunded || legacyBooking.paymentStatus === "refunded" || legacyBooking.status === "cancelled") return res.status(200).json({ success: true, received: true, ignored: true });
     const legacyAmountPaise = Math.round(Number(legacyBooking.fare?.finalFare ?? legacyBooking.fare?.estimatedFare) * 100);
     if (!isCapturedRazorpayPayment(payment, { orderId: legacyBooking.payment.gatewayOrderId, amountPaise: legacyAmountPaise, currency: "INR" })) {
       return res.status(400).json({ success: false, message: "Captured payment does not match the legacy booking amount or currency." });
@@ -365,6 +366,9 @@ export const createPaymentOrder = async (req, res) => {
     if (booking.status !== "delivered") return res.status(409).json({ success: false, message: "Payment is available after the delivery is completed." });
     if (booking.paymentMethod !== "online") return res.status(409).json({ success: false, message: "This booking was selected for cash on delivery." });
     if (booking.paymentStatus === "paid") return res.status(409).json({ success: false, message: "This booking is already paid." });
+    if (booking.paymentStatus === "refunded" || (req.body?.resumeOnly && !canResumePayment(booking))) {
+      return res.status(409).json({ success: false, message: "Payment cannot be resumed. Refresh the booking or contact support." });
+    }
     const amount = Math.round(Number(booking.fare.finalFare ?? booking.fare.estimatedFare) * 100);
     if (!Number.isSafeInteger(amount) || amount <= 0) return res.status(409).json({ success: false, message: "The final booking amount is invalid. Contact support before making a payment." });
     const authorization = `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString("base64")}`;
@@ -382,11 +386,27 @@ export const createPaymentOrder = async (req, res) => {
         console.error("Razorpay existing-order lookup failed:", existingOrder?.error?.description || existingOrderResponse.status);
         return res.status(502).json({ success: false, message: "Unable to check the existing payment attempt. Please retry shortly." });
       }
-      if (existingOrder.amount !== amount || existingOrder.currency !== "INR") {
+      if (existingOrder.id !== booking.payment.gatewayOrderId || existingOrder.amount !== amount || existingOrder.currency !== "INR") {
         return res.status(409).json({ success: false, message: "The existing payment order does not match this booking amount. Contact support before retrying." });
       }
+      if (req.body?.resumeOnly && existingOrder.notes?.bookingId !== String(booking._id)) {
+        return res.status(409).json({ success: false, message: "Cannot verify the original booking for this order." });
+      }
       if (["created", "attempted"].includes(existingOrder.status)) {
-        return res.json({ success: true, order: { id: existingOrder.id, amount: existingOrder.amount, currency: existingOrder.currency }, keyId: process.env.RAZORPAY_KEY_ID, bookingCode: booking.bookingCode, customerName: req.user.name || "LogiGo Customer" });
+        if (req.body?.resumeOnly && (existingOrder.amount_due !== amount || existingOrder.amount_paid !== 0 || existingOrder.partial_payment)) {
+          return res.status(409).json({ success: false, message: "Unable to confirm the outstanding balance. Contact support." });
+        }
+        if (req.body?.resumeOnly && existingOrder.status === "attempted") {
+          const attempts = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(existingOrder.id)}/payments`, {
+            headers: { Authorization: authorization },
+          });
+          const data = attempts.ok ? await attempts.json() : null;
+          if (!Array.isArray(data?.items) || !data.items.length || data.items.length !== existingOrder.attempts ||
+              !data.items.every(item => item.order_id === existingOrder.id && item.status === "failed")) {
+            return res.status(409).json({ success: false, message: "A previous payment may still be processing. Check its status before retrying." });
+          }
+        }
+        return res.json({ success: true, order: { id: existingOrder.id, amount: existingOrder.amount, currency: existingOrder.currency }, keyId: process.env.RAZORPAY_KEY_ID, bookingCode: booking.bookingCode, customerName: req.user.name || "Safar Customer" });
       }
       if (existingOrder.status === "paid") {
         const paymentsResponse = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(existingOrder.id)}/payments`, {
@@ -398,7 +418,7 @@ export const createPaymentOrder = async (req, res) => {
           console.error("Razorpay order-payment lookup failed:", paymentsResult?.error?.description || paymentsResponse.status);
           return res.status(502).json({ success: false, message: "The gateway reports a completed order, but payment details could not be retrieved. Please refresh shortly." });
         }
-        const capturedPayment = (paymentsResult.items || []).find((item) => item.status === "captured" && item.amount === amount && item.currency === "INR");
+        const capturedPayment = (paymentsResult.items || []).find((item) => isCapturedRazorpayPayment(item, { orderId: existingOrder.id, amountPaise: amount, currency: "INR" }) && !item.amount_refunded);
         if (capturedPayment) {
           booking.paymentStatus = "paid";
           booking.payment = { ...(booking.payment?.toObject?.() || booking.payment || {}), gatewayPaymentId: capturedPayment.id, amount: amount / 100, currency: "INR", paidAt: new Date() };
@@ -417,7 +437,7 @@ export const createPaymentOrder = async (req, res) => {
     booking.paymentStatus = "pending";
     booking.payment = { ...(booking.payment?.toObject?.() || booking.payment || {}), gatewayOrderId: order.id, amount: amount / 100, currency: "INR", initiatedAt: new Date() };
     await booking.save();
-    res.json({ success: true, order: { id: order.id, amount: order.amount, currency: order.currency }, keyId: process.env.RAZORPAY_KEY_ID, bookingCode: booking.bookingCode, customerName: req.user.name || "LogiGo Customer" });
+    res.json({ success: true, order: { id: order.id, amount: order.amount, currency: order.currency }, keyId: process.env.RAZORPAY_KEY_ID, bookingCode: booking.bookingCode, customerName: req.user.name || "Safar Customer" });
   } catch (error) { console.error("Create payment order error:", error.message); res.status(500).json({ success: false, message: "Unable to start payment." }); }
 };
 
@@ -439,6 +459,7 @@ export const verifyPayment = async (req, res) => {
     }
     if (booking.paymentStatus === "paid") return res.status(409).json({ success: false, message: "This booking has already been paid." });
 
+    if (booking.paymentStatus === "refunded") return res.status(409).json({ success: false, message: "This booking was refunded." });
     const expected = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET).update(`${orderId}|${paymentId}`).digest("hex");
     const a = Buffer.from(expected);
     const b = Buffer.from(String(signature));
@@ -467,12 +488,13 @@ export const verifyPayment = async (req, res) => {
     if (gatewayPayment.amount !== expectedAmount || gatewayPayment.currency !== "INR") {
       return res.status(400).json({ success: false, message: "Payment amount or currency does not match this booking." });
     }
+    if (gatewayPayment.amount_refunded) return res.status(409).json({ success: false, message: "This transaction has a refund. Contact support before retrying." });
     if (gatewayPayment.status !== "captured") {
       return res.status(409).json({ success: false, message: gatewayPayment.status === "authorized" ? "Payment is authorised but not yet captured. Please wait for confirmation or contact support." : "Payment has not been captured. Please retry the payment." });
     }
 
     booking.paymentStatus = "paid";
-    booking.payment = { ...(booking.payment?.toObject?.() || booking.payment || {}), gatewayPaymentId: paymentId, signatureVerified: true, paidAt: new Date() };
+    booking.payment = { ...(booking.payment?.toObject?.() || booking.payment || {}), gatewayPaymentId: paymentId, amount: gatewayPayment.amount / 100, currency: "INR", signatureVerified: true, paidAt: new Date() };
     await booking.save();
     await reconcileBookingLedger(booking, req.user.userId);
     res.json({ success: true, message: "Payment captured, verified and recorded.", bookingId: booking._id, paymentStatus: booking.paymentStatus });

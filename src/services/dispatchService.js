@@ -825,7 +825,7 @@ export function startDispatchWorker() {
   void runDispatchSweep();
   const timer = setInterval(() => void runDispatchSweep(), 10_000);
   timer.unref?.();
-  console.log("LogiGo automatic dispatch worker started (10-second sweep)");
+  console.log("Safar automatic dispatch worker started (10-second sweep)");
   return timer;
 }
 
