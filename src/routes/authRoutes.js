@@ -24,6 +24,7 @@ import { receiveCustomerPhoto } from "../middleware/customerPhotoUpload.js";
 import { validateImageSignature } from "../middleware/validateImageSignature.js";
 import { uploadCustomerPhoto, removeCustomerPhoto } from "../controllers/customerProfilePhotoController.js";
 import { validate } from "../middleware/validateMiddleware.js";
+import { createCredentialRateLimiters } from "../middleware/authRateLimiters.js";
 
 import {
   registerSchema,
@@ -38,23 +39,9 @@ import {
 
 const router = express.Router();
 
-// Slow down credential-stuffing and scripted account-creation attempts.
-// Keep this separate from recovery limits so normal authenticated API polling
-// is not affected by authentication-specific controls.
-const credentialAttemptLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
-  message: {
-    success: false,
-    code: "AUTH_RATE_LIMITED",
-    message: "Too many sign-in or registration attempts. Please wait 15 minutes and try again.",
-  },
-  handler: (req, res, _next, options) => {
-    res.status(options.statusCode).json(options.message);
-  },
-});
+// Login and signup have distinct counters. Validate and normalize the email
+// before applying the account-level and network-wide abuse protections.
+const credentialLimits = createCredentialRateLimiters();
 
 const passwordRecoveryLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -67,8 +54,8 @@ const passwordRecoveryLimiter = rateLimit({
   },
 });
 
-router.post("/register", credentialAttemptLimiter, validate(registerSchema), register);
-router.post("/login", credentialAttemptLimiter, validate(loginSchema), login);
+router.post("/register", validate(registerSchema), ...credentialLimits.register, register);
+router.post("/login", validate(loginSchema), ...credentialLimits.login, login);
 
 router.post(
   "/forgot-password",
