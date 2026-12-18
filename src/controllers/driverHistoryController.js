@@ -1,3 +1,4 @@
+import { completedPipeline } from "../services/deliveryDate.js";
 import mongoose from "mongoose";
 import Booking from "../models/Booking.js";
 
@@ -32,7 +33,8 @@ export async function getDriverCompletedJobs(req, res) {
         : "";
 
     const filter = {
-      driver: driverId,
+      // Aggregation does not cast the JWT string to the schema ObjectId.
+      driver: new mongoose.Types.ObjectId(driverId),
       status: "delivered",
     };
 
@@ -48,17 +50,14 @@ export async function getDriverCompletedJobs(req, res) {
     }
 
     const [jobs, total] = await Promise.all([
-      Booking.find(filter)
-        .sort({ updatedAt: -1, createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .populate("customer", "name phone")
-        .populate("vehicle", "name capacityKg slug")
-        .lean(),
-
+      Booking.aggregate(completedPipeline(filter, page, limit)).allowDiskUse(true),
       Booking.countDocuments(filter),
     ]);
 
+    await Booking.populate(jobs, [
+      { path: "customer", select: "name phone" },
+      { path: "vehicle", select: "name capacityKg slug" },
+    ]);
     return res.status(200).json({
       success: true,
       jobs,

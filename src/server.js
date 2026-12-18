@@ -20,9 +20,9 @@ const startServer = async () => {
     attachTrackingSocket(httpServer, env);
 
     httpServer.listen(env.PORT, "0.0.0.0", () => {
-      console.log(`LogiGo API listening on port ${env.PORT}`);
+      console.log(`Safar API listening on port ${env.PORT}`);
       console.log("LAN access enabled. Use this computer's IPv4 address from your phone.");
-      console.log("LogiGo real-time tracking Socket.IO server is ready.");
+      console.log("Safar real-time tracking Socket.IO server is ready.");
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);

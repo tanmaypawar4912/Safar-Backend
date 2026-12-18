@@ -242,7 +242,7 @@ export const submitDriverProfile = async (req, res) => {
     if (!(await activeCatalogVehicle(req.body.vehicleType))) {
       return res.status(422).json({
         success: false,
-        message: "Choose an active vehicle type from the LogiGo catalogue",
+        message: "Choose an active vehicle type from the Safar catalogue",
       });
     }
 
@@ -398,7 +398,7 @@ export const updateDriverProfile = async (req, res) => {
     if (!(await activeCatalogVehicle(req.body.vehicleType))) {
       return res.status(422).json({
         success: false,
-        message: "Choose an active vehicle type from the LogiGo catalogue.",
+        message: "Choose an active vehicle type from the Safar catalogue.",
       });
     }
 
@@ -1212,7 +1212,7 @@ export const updateDriverVehicle = async (req, res) => {
     if (!vehicle || String(vehicle._id) !== String(req.params.vehicleId)) {
       return res.status(404).json({
         success: false,
-        message: "Registered vehicle not found. LogiGo supports one vehicle per driver.",
+        message: "Registered vehicle not found. Safar supports one vehicle per driver.",
       });
     }
 
@@ -1350,7 +1350,7 @@ export const addDriverVehicle = async (req, res) => {
     return res.status(409).json({
       success: false,
       message:
-        "LogiGo supports one registered vehicle per driver. Use the direct vehicle update form to replace vehicle details. Initial driver onboarding still requires administrator approval.",
+        "Safar supports one registered vehicle per driver. Use the direct vehicle update form to replace vehicle details. Initial driver onboarding still requires administrator approval.",
     });
   } catch (error) {
     console.error("Add driver vehicle disabled:", error.message);
@@ -1402,7 +1402,7 @@ export const requestDriverVehicleChange = async (req, res) => {
       return res.status(409).json({
         success: false,
         message:
-          "LogiGo supports one registered vehicle per driver. Only the primary vehicle can receive an admin-reviewed vehicle change request.",
+          "Safar supports one registered vehicle per driver. Only the primary vehicle can receive an admin-reviewed vehicle change request.",
       });
     }
 
@@ -1549,7 +1549,7 @@ export const reviewDriverVehicle = async (req, res) => {
       return res.status(409).json({
         success: false,
         message:
-          "LogiGo supports one registered vehicle per driver. Reject or reconcile this legacy secondary vehicle instead of approving another vehicle.",
+          "Safar supports one registered vehicle per driver. Reject or reconcile this legacy secondary vehicle instead of approving another vehicle.",
       });
     }
 

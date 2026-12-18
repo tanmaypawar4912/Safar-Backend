@@ -37,9 +37,9 @@ export async function sendPasswordResetEmail({ to, resetUrl }) {
   await transporter.sendMail({
     from,
     to,
-    subject: "Reset your LogiGo password",
+    subject: "Reset your Safar password",
     text: [
-      "We received a request to reset your LogiGo password.",
+      "We received a request to reset your Safar password.",
       "",
       `Use this secure link within 15 minutes: ${resetUrl}`,
       "",
@@ -48,9 +48,9 @@ export async function sendPasswordResetEmail({ to, resetUrl }) {
     ].join("\n"),
     html: `
       <div style="font-family:Inter,Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:24px">
-        <div style="display:inline-block;background:#f97316;color:#fff;padding:10px 14px;border-radius:12px;font-weight:800;font-size:20px">LogiGo</div>
+        <div style="display:inline-block;background:#f97316;color:#fff;padding:10px 14px;border-radius:12px;font-weight:800;font-size:20px">Safar</div>
         <h1 style="font-size:24px;margin:24px 0 8px">Reset your password</h1>
-        <p>We received a request to reset your LogiGo password. Use the button below to choose a new password.</p>
+        <p>We received a request to reset your Safar password. Use the button below to choose a new password.</p>
         <p style="margin:28px 0"><a href="${resetUrl}" style="display:inline-block;background:#f97316;color:#fff;text-decoration:none;font-weight:700;padding:14px 20px;border-radius:12px">Reset password</a></p>
         <p>This link expires in <strong>15 minutes</strong> and can only be used once.</p>
         <p style="color:#64748b;font-size:13px">If you did not request this, ignore this email. Your password will not change unless the link is used.</p>
@@ -63,7 +63,7 @@ export async function sendPasswordResetEmail({ to, resetUrl }) {
 // Callers should check isEmailServiceConfigured() or catch delivery errors.
 export async function sendTransactionalEmail({ to, subject, text, html }) {
   if (!isEmailServiceConfigured()) {
-    console.warn("LogiGo notification email skipped: SMTP is not configured");
+    console.warn("Safar notification email skipped: SMTP is not configured");
     return { sent: false, reason: "smtp_not_configured" };
   }
 
